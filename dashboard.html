@@ -1,0 +1,384 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI Customer Support Dashboard</title>
+    <link rel="stylesheet" href="/static/style.css">
+
+    <style>
+        .dashboard-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 15px;
+        }
+
+        .dashboard-card {
+            padding: 20px;
+            border-radius: 12px;
+            margin: 20px 0;
+        }
+
+        .dashboard-card h3 { margin-bottom: 10px; }
+        .dashboard-card p { font-size: 30px; font-weight: bold; }
+
+        .table-container { width: 100%; overflow-x: auto; }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            min-width: 1450px;
+        }
+
+        th, td {
+            padding: 14px;
+            text-align: left;
+            vertical-align: top;
+            border-bottom: 1px solid rgba(148, 163, 184, 0.2);
+        }
+
+        th { font-weight: bold; white-space: nowrap; }
+        td { max-width: 280px; overflow-wrap: anywhere; }
+
+        .category-label, .status-label {
+            display: inline-block;
+            padding: 6px 10px;
+            border-radius: 20px;
+            font-size: 12px;
+            font-weight: bold;
+        }
+
+        .category-label {
+            background: rgba(56, 189, 248, 0.15);
+            color: #38bdf8;
+        }
+
+        .status-pending {
+            background: rgba(234, 179, 8, 0.15);
+            color: #eab308;
+        }
+
+        .status-sending {
+            background: rgba(56, 189, 248, 0.15);
+            color: #38bdf8;
+        }
+
+        .status-responded {
+            background: rgba(34, 197, 94, 0.15);
+            color: #22c55e;
+        }
+
+        .response-editor {
+            min-width: 280px;
+        }
+
+        .response-editor textarea {
+            width: 100%;
+            min-height: 130px;
+            padding: 10px;
+            border: 1px solid rgba(148, 163, 184, 0.4);
+            border-radius: 8px;
+            resize: vertical;
+            font: inherit;
+            box-sizing: border-box;
+        }
+
+        .send-button, .refresh-button, .logout-button {
+            display: inline-block;
+            padding: 10px 16px;
+            border-radius: 7px;
+            border: none;
+            cursor: pointer;
+            text-decoration: none;
+            font-weight: bold;
+        }
+
+        .send-button {
+            margin-top: 8px;
+            background: #16a34a;
+            color: white;
+        }
+
+        .send-button:disabled {
+            opacity: 0.55;
+            cursor: not-allowed;
+        }
+
+        .refresh-button {
+            background: #38bdf8;
+            color: #07111f;
+        }
+
+        .logout-button {
+            background: #dc2626;
+            color: white;
+        }
+
+        .dashboard-status { margin: 15px 0; font-size: 14px; }
+        .response-status { margin-top: 8px; font-size: 13px; }
+        .sent-date { min-width: 160px; }
+    </style>
+</head>
+
+<body>
+    <div class="container">
+        <div class="dashboard-header">
+            <div>
+                <h1>AI Customer Support Dashboard</h1>
+                <p>Manage customer enquiries and review AI-generated responses.</p>
+            </div>
+
+            <div>
+                <button class="refresh-button" onclick="loadEnquiries()">Refresh</button>
+                <a href="/logout" class="logout-button">Logout</a>
+            </div>
+        </div>
+
+        <h2>Overview</h2>
+        <div class="dashboard-card">
+            <h3>Total Enquiries</h3>
+            <p id="totalEnquiries">Loading...</p>
+        </div>
+
+        <h2>Customer Enquiries</h2>
+        <p id="dashboardStatus" class="dashboard-status" aria-live="polite">
+            Loading enquiries...
+        </p>
+
+        <div class="table-container">
+            <table>
+                <thead>
+                    <tr>
+                        <th>Name</th>
+                        <th>Email</th>
+                        <th>Category</th>
+                        <th>Customer Message</th>
+                        <th>Edit / Approve Response</th>
+                        <th>Date Received</th>
+                        <th>Response Status</th>
+                        <th>Date Responded</th>
+                    </tr>
+                </thead>
+                <tbody id="enquiriesTable">
+                    <tr>
+                        <td colspan="8">Enquiries will appear here.</td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <script>
+        async function sendApprovedResponse(enquiryId, textarea, button, feedback) {
+            const approvedResponse = textarea.value.trim();
+
+            if (!approvedResponse) {
+                feedback.textContent = "Please enter a response before sending.";
+                return;
+            }
+
+            const confirmed = window.confirm(
+                "Send this approved response to the customer?"
+            );
+
+            if (!confirmed) return;
+
+            button.disabled = true;
+            button.textContent = "Sending...";
+            feedback.textContent = "Sending response to customer...";
+
+            try {
+                const response = await fetch(
+                    `/api/enquiries/${encodeURIComponent(enquiryId)}/respond`,
+                    {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ response: approvedResponse })
+                    }
+                );
+
+                const result = await response.json();
+
+                if (!response.ok) {
+                    throw new Error(result.error || result.message || "Could not send the response.");
+                }
+
+                feedback.textContent = result.message || "Response sent successfully.";
+                await loadEnquiries();
+            } catch (error) {
+                console.error(error);
+                feedback.textContent = error.message || "An error occurred while sending.";
+                button.disabled = false;
+                button.textContent = "Send Approved Response";
+            }
+        }
+
+        async function loadEnquiries() {
+            const totalElement = document.getElementById("totalEnquiries");
+            const table = document.getElementById("enquiriesTable");
+            const status = document.getElementById("dashboardStatus");
+
+            // Avoid replacing a response while the admin is editing it.
+            if (document.activeElement && document.activeElement.tagName === "TEXTAREA") {
+                status.textContent = "Auto-refresh paused while you edit a response.";
+                return;
+            }
+
+            try {
+                const response = await fetch("/api/enquiries");
+
+                if (!response.ok) {
+                    throw new Error("Unable to load enquiries.");
+                }
+
+                const data = await response.json();
+
+                if (!Array.isArray(data)) {
+                    throw new Error("Unexpected enquiry data format.");
+                }
+
+                totalElement.textContent = data.length;
+                table.replaceChildren();
+
+                if (data.length === 0) {
+                    const row = document.createElement("tr");
+                    const cell = document.createElement("td");
+                    cell.colSpan = 8;
+                    cell.textContent = "No enquiries received yet.";
+                    row.appendChild(cell);
+                    table.appendChild(row);
+                    status.textContent = "No customer enquiries yet.";
+                    return;
+                }
+
+                data.forEach(enquiry => {
+                    const row = document.createElement("tr");
+
+                    const addTextCell = (value) => {
+                        const cell = document.createElement("td");
+                        cell.textContent = value || "N/A";
+                        row.appendChild(cell);
+                        return cell;
+                    };
+
+                    addTextCell(enquiry.name);
+                    addTextCell(enquiry.email);
+
+                    const categoryCell = document.createElement("td");
+                    const categoryLabel = document.createElement("span");
+                    categoryLabel.className = "category-label";
+                    categoryLabel.textContent = enquiry.category || "Needs review";
+                    categoryCell.appendChild(categoryLabel);
+                    row.appendChild(categoryCell);
+
+                    addTextCell(enquiry.message || "No message");
+
+                    // Editable AI response
+                    const responseCell = document.createElement("td");
+                    responseCell.className = "response-editor";
+
+                    const textarea = document.createElement("textarea");
+                    textarea.value = enquiry.ai_response || "";
+                    textarea.setAttribute("aria-label", "Edit response for " + (enquiry.name || "customer"));
+                    textarea.placeholder = "Write the response you want to send...";
+                    responseCell.appendChild(textarea);
+
+                    const sendButton = document.createElement("button");
+                    sendButton.type = "button";
+                    sendButton.className = "send-button";
+                    sendButton.textContent = "Send Approved Response";
+
+                    const responseFeedback = document.createElement("p");
+                    responseFeedback.className = "response-status";
+                    responseFeedback.setAttribute("aria-live", "polite");
+
+                    const responseStatus = enquiry.response_status || "Pending";
+                    const alreadyResponded = responseStatus === "Responded";
+                    const currentlySending = responseStatus === "Sending";
+
+                    sendButton.disabled = alreadyResponded || currentlySending;
+                    if (alreadyResponded) {
+                        sendButton.textContent = "Response Sent";
+                        textarea.disabled = true;
+                        responseFeedback.textContent = "This enquiry has already been answered.";
+                    } else if (currentlySending) {
+                        sendButton.textContent = "Sending...";
+                        textarea.disabled = true;
+                        responseFeedback.textContent = "A response is currently being sent.";
+                    } else {
+                        sendButton.addEventListener("click", () => {
+                            sendApprovedResponse(
+                                enquiry.id,
+                                textarea,
+                                sendButton,
+                                responseFeedback
+                            );
+                        });
+                    }
+
+                    responseCell.appendChild(sendButton);
+                    responseCell.appendChild(responseFeedback);
+                    row.appendChild(responseCell);
+
+                    const receivedCell = document.createElement("td");
+                    const receivedDate = new Date(enquiry.created_at);
+                    receivedCell.textContent = isNaN(receivedDate.getTime())
+                        ? "Unknown date"
+                        : receivedDate.toLocaleString();
+                    row.appendChild(receivedCell);
+
+                    const statusCell = document.createElement("td");
+                    const statusLabel = document.createElement("span");
+                    statusLabel.className = "status-label";
+
+                    if (responseStatus === "Responded") {
+                        statusLabel.classList.add("status-responded");
+                    } else if (responseStatus === "Sending") {
+                        statusLabel.classList.add("status-sending");
+                    } else {
+                        statusLabel.classList.add("status-pending");
+                    }
+
+                    statusLabel.textContent = responseStatus;
+                    statusCell.appendChild(statusLabel);
+                    row.appendChild(statusCell);
+
+                    const sentDateCell = document.createElement("td");
+                    sentDateCell.className = "sent-date";
+
+                    if (enquiry.response_sent_at) {
+                        const sentDate = new Date(enquiry.response_sent_at);
+                        sentDateCell.textContent = isNaN(sentDate.getTime())
+                            ? enquiry.response_sent_at
+                            : sentDate.toLocaleString();
+                    } else {
+                        sentDateCell.textContent = "Not sent";
+                    }
+
+                    row.appendChild(sentDateCell);
+                    table.appendChild(row);
+                });
+
+                status.textContent = "Successfully loaded customer enquiries.";
+            } catch (error) {
+                console.error(error);
+                totalElement.textContent = "Error";
+                status.textContent = "Could not load enquiries. Please refresh.";
+                table.replaceChildren();
+
+                const row = document.createElement("tr");
+                const cell = document.createElement("td");
+                cell.colSpan = 8;
+                cell.textContent = "Unable to load customer enquiries.";
+                row.appendChild(cell);
+                table.appendChild(row);
+            }
+        }
+
+        loadEnquiries();
+        setInterval(loadEnquiries, 30000);
+    </script>
+</body>
+</html>
