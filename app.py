@@ -22,6 +22,8 @@ import psycopg
 import os
 import mimetypes
 import json
+import urllib.request
+import urllib.error
 
 from datetime import datetime
 from functools import wraps
@@ -102,9 +104,16 @@ MAIL_USERNAME = (
 MAIL_PASSWORD = (
     os.environ.get("MAIL_PASSWORD") or ""
 ).strip()
-
 ADMIN_EMAIL = (
     os.environ.get("ADMIN_EMAIL") or ""
+).strip()
+
+RESEND_API_KEY = (
+    os.environ.get("RESEND_API_KEY") or ""
+).strip()
+
+RESEND_FROM_EMAIL = (
+    os.environ.get("RESEND_FROM_EMAIL") or ""
 ).strip()
 
 app.config.update(
@@ -161,11 +170,11 @@ def check_email_configuration():
 
     missing = []
 
-    if not MAIL_USERNAME:
-        missing.append("MAIL_USERNAME")
+    if not RESEND_API_KEY:
+        missing.append("RESEND_API_KEY")
 
-    if not MAIL_PASSWORD:
-        missing.append("MAIL_PASSWORD")
+    if not RESEND_FROM_EMAIL:
+        missing.append("RESEND_FROM_EMAIL")
 
     if not ADMIN_EMAIL:
         missing.append("ADMIN_EMAIL")
@@ -177,9 +186,8 @@ def check_email_configuration():
         )
         return False
 
-    print("EMAIL CONFIGURATION: Ready")
+    print("EMAIL CONFIGURATION: Resend is ready")
     return True
-
 
 # --------------------------------
 # SEND EMAIL FUNCTION
@@ -187,35 +195,54 @@ def check_email_configuration():
 
 def send_notification_email(message, email_type):
 
-    if not MAIL_USERNAME or not MAIL_PASSWORD:
-        print(
-            f"{email_type} EMAIL FAILED: "
-            "Gmail username or App Password is missing."
-        )
+    if not RESEND_API_KEY or not RESEND_FROM_EMAIL:
+        print(f"{email_type} EMAIL FAILED: Resend configuration is missing.")
         return False
 
     try:
+        payload = {
+            "from": RESEND_FROM_EMAIL,
+            "to": message.recipients,
+            "subject": message.subject,
+            "text": message.body or ""
+        }
 
-        with mail.connect() as connection:
-            connection.send(message)
+        if message.html:
+            payload["html"] = message.html
+
+        request_data = json.dumps(payload).encode("utf-8")
+
+        req = urllib.request.Request(
+            "https://api.resend.com/emails",
+            data=request_data,
+            headers={
+                "Authorization": f"Bearer {RESEND_API_KEY}",
+                "Content-Type": "application/json",
+                "Accept": "application/json",
+                "User-Agent": "AI-Customer-Support-Automation/1.0"
+            },
+            method="POST"
+        )
+
+        with urllib.request.urlopen(req, timeout=30) as response:
+            result = json.loads(response.read().decode("utf-8"))
 
         print(f"{email_type} EMAIL SENT SUCCESSFULLY")
+        print("RESEND EMAIL ID:", result.get("id"))
         return True
 
-    except Exception as error:
+    except urllib.error.HTTPError as error:
+        error_details = error.read().decode("utf-8", errors="replace")
+        print(f"{email_type} EMAIL FAILED: HTTP {error.code}")
+        print("RESEND ERROR:", error_details)
+        return False
 
+    except Exception as error:
         print(
             f"{email_type} EMAIL FAILED: "
             f"{type(error).__name__}: {error}"
         )
-
-        print(
-            "EMAIL TROUBLESHOOTING: Check Gmail App Password, "
-            "recipient address, internet connection, and SMTP access."
-        )
-
         return False
-
 
 # --------------------------------
 # DATABASE SETUP
